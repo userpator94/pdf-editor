@@ -38,6 +38,11 @@ public final class DocumentModel: ObservableObject {
     /// Используется UI (например, миниатюрами) для инвалидации кэша.
     @Published public var revision: Int = 0
 
+    // Криптографические подписи (проверены на исходных байтах файла при открытии).
+    @Published public private(set) var signatures: [PDFSignatureInfo] = []
+    @Published public var signaturesModified = false
+    @Published public var selectedSignatureID: Int?
+
     /// Вызывается после каждой отменяемой операции (для пометки документа изменённым).
     public var onModelChange: (() -> Void)?
 
@@ -55,6 +60,9 @@ public final class DocumentModel: ObservableObject {
         currentPageIndex = 0
         selectedPageIndexes = []
         undoManager.removeAllActions()
+        signatures = SignatureVerifier.verify(documentData: data, pdfDocument: doc)
+        signaturesModified = false
+        selectedSignatureID = nil
         revision &+= 1
     }
 
@@ -77,6 +85,26 @@ public final class DocumentModel: ObservableObject {
     }
 
     public var pageCount: Int { document?.pageCount ?? 0 }
+
+    public var hasSignatures: Bool { !signatures.isEmpty }
+
+    /// Итоговый статус подписей документа (nil — подписей нет).
+    public var overallSignatureStatus: SignatureStatus? {
+        guard !signatures.isEmpty else { return nil }
+        if signaturesModified { return .invalid }
+        if signatures.contains(where: { $0.status == .invalid }) { return .invalid }
+        if signatures.contains(where: { $0.status == .warning }) { return .warning }
+        return .valid
+    }
+
+    /// Статус подписи с учётом правок, внесённых после открытия документа.
+    public func effectiveStatus(of signature: PDFSignatureInfo) -> SignatureStatus {
+        signaturesModified ? .invalid : signature.status
+    }
+
+    public func signature(withID id: Int) -> PDFSignatureInfo? {
+        signatures.first { $0.id == id }
+    }
 
     // MARK: - Helpers
 
@@ -107,15 +135,15 @@ public final class DocumentModel: ObservableObject {
         let before = document?.dataRepresentation()
         action()
         clampState()
-        guard let before else { notify(); return }
+        guard let before else { notify(markSignedModified: false); return }
         let after = document?.dataRepresentation()
-        guard let after, before != after else { notify(); return }
+        guard let after, before != after else { notify(markSignedModified: false); return }
 
         undoManager.registerUndo(withTarget: self) { target in
             target.restoreSnapshot(before, actionName: name, forward: after)
         }
         undoManager.setActionName(name)
-        notify()
+        notify(markSignedModified: true)
     }
 
     private func restoreSnapshot(_ data: Data, actionName: String, forward: Data) {
@@ -125,10 +153,11 @@ public final class DocumentModel: ObservableObject {
             target.restoreSnapshot(forward, actionName: actionName, forward: data)
         }
         undoManager.setActionName(actionName)
-        notify()
+        notify(markSignedModified: true)
     }
 
-    private func notify() {
+    private func notify(markSignedModified: Bool = true) {
+        if markSignedModified && !signatures.isEmpty { signaturesModified = true }
         revision &+= 1
         objectWillChange.send()
         onModelChange?()

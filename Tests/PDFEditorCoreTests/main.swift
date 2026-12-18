@@ -30,6 +30,11 @@ func runAllTests() throws {
     // ExportService
     try testExportPNG()
     try testExportJPEG()
+
+    // SignatureVerifier
+    testSyntheticSignatureMetadata()
+    testSyntheticSignatureInvalidCMS()
+    testNoSignaturesInPlainPDF()
 }
 
 do {

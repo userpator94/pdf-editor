@@ -42,6 +42,31 @@ final class PDFDocumentFile: NSDocument {
         (windowControllers.first as? DocumentWindowController)?.pdfView
     }
 
+    // MARK: - Save protection (цифровые подписи)
+
+    override func save(_ sender: Any?) {
+        guard confirmSaveWithSignatures() else { return }
+        super.save(sender)
+    }
+
+    override func saveAs(_ sender: Any?) {
+        guard confirmSaveWithSignatures() else { return }
+        super.saveAs(sender)
+    }
+
+    private func confirmSaveWithSignatures() -> Bool {
+        guard model.hasSignatures else { return true }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "В документе есть цифровая подпись"
+        alert.informativeText = model.signaturesModified
+            ? "Документ уже изменён, подпись недействительна. Сохранение перезапишет файл. Продолжить?"
+            : "Сохранение изменит файл и сделает подпись недействительной. Продолжить?"
+        alert.addButton(withTitle: "Отмена")
+        alert.addButton(withTitle: "Сохранить всё равно")
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+
     // MARK: - Undo / Redo
 
     @objc func undo(_ sender: Any?) { model.undoManager.undo() }

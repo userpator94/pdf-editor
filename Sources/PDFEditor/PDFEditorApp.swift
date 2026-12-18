@@ -17,6 +17,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if SelfTest.runSignatureTestIfRequested() {
+            exit(0)
+        }
         _ = MainMenu.install(appDelegate: self)
         NSApp.activate(ignoringOtherApps: true)
 

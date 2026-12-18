@@ -1,10 +1,40 @@
 import AppKit
 import PDFEditorCore
 
+// Консольные режимы самопроверки: --sigtest <file>, --uitest <file>.
+
 /// Автоматическая проверка UI панели миниатюр: поворот и перестановка страниц
 /// должны менять миниатюры в таблице. Запуск:
 ///   PDFEditor --uitest path/to/file.pdf
 enum SelfTest {
+    /// Консольная проверка подписей: `PDFEditor --sigtest file.pdf`.
+    static func runSignatureTestIfRequested() -> Bool {
+        let args = CommandLine.arguments
+        guard let idx = args.firstIndex(of: "--sigtest") else { return false }
+        guard idx + 1 < args.count else {
+            print("SIGTEST: не указан файл")
+            exit(2)
+        }
+        let url = URL(fileURLWithPath: args[idx + 1])
+        let sigs = SignatureVerifier.verify(url: url)
+        let df = ISO8601DateFormatter()
+        print("SIGTEST: \(url.lastPathComponent) — подписей: \(sigs.count)")
+        for s in sigs {
+            print("  [\(s.id)] status=\(s.status.rawValue) integrity=\(s.integrityValid) trusted=\(s.chainTrusted) signer=\(s.signerName ?? "—") org=\(s.signerOrganization ?? "—")")
+            print("       issuer=\(s.issuerName ?? "—") serial=\(s.serialNumber ?? "—")")
+            print("       signingTime=\(s.signingTime.map { df.string(from: $0) } ?? "—") cmsTime=\(s.cmsSigningTime.map { df.string(from: $0) } ?? "—")")
+            print("       notBefore=\(s.certNotBefore.map { df.string(from: $0) } ?? "—") notAfter=\(s.certNotAfter.map { df.string(from: $0) } ?? "—")")
+            print("       subFilter=\(s.subFilter ?? "—") filter=\(s.filter ?? "—") coversWholeFile=\(s.coversWholeFile) trailing=\(s.trailingByteCount) dss=\(s.trailingLooksLikeValidationData)")
+            print("       byteRange=\(s.byteRange) reason=\(s.reason ?? "—") page=\(s.pageIndex.map { String($0 + 1) } ?? "—") bounds=\(s.pageBounds.map { "\($0)" } ?? "—")")
+            if let e = s.integrityError { print("       integrityError=\(e)") }
+            if let t = s.trustError { print("       trustError=\(t)") }
+            for e in s.errors { print("       ERROR: \(e)") }
+            for w in s.warnings { print("       WARN: \(w)") }
+            print("       chain=\(s.certificateChain.map { $0.summary })")
+        }
+        return true
+    }
+
     static func runIfRequested() {
         guard CommandLine.arguments.contains("--uitest") else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {

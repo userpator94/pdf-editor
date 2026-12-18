@@ -134,6 +134,17 @@ struct StatusBar: View {
             Text("Стр. \(model.pageCount > 0 ? model.currentPageIndex + 1 : 0) из \(model.pageCount)")
                 .font(.callout)
                 .monospacedDigit()
+            if let signatureText = SignaturePresentation.shortStatus(for: model),
+               let signatureStatus = model.overallSignatureStatus {
+                HStack(spacing: 4) {
+                    Image(systemName: SignaturePresentation.symbol(signatureStatus))
+                        .foregroundStyle(SignaturePresentation.color(signatureStatus))
+                    Text(signatureText)
+                        .lineLimit(1)
+                }
+                .font(.callout)
+                .help("Подробности — в инспекторе, раздел «Подписи»")
+            }
             Spacer()
             Text(model.pageSizeDescription(at: model.currentPageIndex))
                 .font(.callout)

@@ -16,8 +16,10 @@ struct PDFCanvasView: NSViewRepresentable {
         pdfView.backgroundColor = .underPageBackgroundColor
         pdfView.document = model.document
         pdfView.delegate = context.coordinator
+        pdfView.pageOverlayViewProvider = context.coordinator
         context.coordinator.pdfView = pdfView
         context.coordinator.model = model
+        context.coordinator.lastOverlayState = overlayState(for: model)
         onPDFViewAvailable(pdfView)
         return pdfView
     }
@@ -55,11 +57,24 @@ struct PDFCanvasView: NSViewRepresentable {
                 }
             }
         }
+
+        // Обновляем оверлеи с бейджами подписей при изменении их состояния.
+        let state = overlayState(for: model)
+        if context.coordinator.lastOverlayState != state {
+            context.coordinator.lastOverlayState = state
+            pdfView.pageOverlayViewProvider = nil
+            pdfView.pageOverlayViewProvider = context.coordinator
+        }
     }
 
-    final class Coordinator: NSObject, PDFViewDelegate {
+    private func overlayState(for model: DocumentModel) -> String {
+        "\(model.signatures.count)-\(model.signaturesModified)-\(model.selectedSignatureID.map(String.init) ?? "-")"
+    }
+
+    final class Coordinator: NSObject, PDFViewDelegate, PDFPageOverlayViewProvider {
         var model: DocumentModel
         var lastSearch = ""
+        var lastOverlayState = ""
         weak var pdfView: PDFView?
 
         init(model: DocumentModel) {
@@ -93,5 +108,60 @@ struct PDFCanvasView: NSViewRepresentable {
                 }
             }
         }
+
+        // MARK: - Бейджи подписей поверх страниц
+
+        func pdfView(_ view: PDFView, overlayViewFor page: PDFPage) -> NSView? {
+            guard let document = model.document else { return nil }
+            let pageIndex = document.index(for: page)
+            guard pageIndex >= 0, pageIndex < document.pageCount else { return nil }
+            let signatures = model.signatures.filter { signature in
+                guard signature.pageIndex == pageIndex, let rect = signature.pageBounds else { return false }
+                return rect.width > 1 && rect.height > 1
+            }
+            guard !signatures.isEmpty else { return nil }
+
+            let pageBounds = page.bounds(for: .mediaBox)
+            let overlay = SignatureOverlayView(frame: NSRect(origin: .zero, size: pageBounds.size))
+            overlay.autoresizingMask = []
+
+            for signature in signatures {
+                guard let rect = signature.pageBounds else { continue }
+                let localRect = rect.offsetBy(dx: -pageBounds.origin.x, dy: -pageBounds.origin.y)
+                let status = model.effectiveStatus(of: signature)
+
+                let badge = NSButton(frame: NSRect(x: localRect.maxX - 14, y: localRect.maxY - 14, width: 28, height: 28))
+                badge.isBordered = false
+                badge.setButtonType(.momentaryChange)
+                badge.imagePosition = .imageOnly
+                badge.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 20, weight: .semibold)
+                badge.image = NSImage(systemSymbolName: SignaturePresentation.symbol(status), accessibilityDescription: nil)
+                badge.contentTintColor = SignaturePresentation.nsColor(status)
+
+                var tip = SignaturePresentation.title(status, modified: model.signaturesModified)
+                if let signer = signature.signerName { tip += " — \(signer)" }
+                tip += ". Нажмите для подробностей."
+                badge.toolTip = tip
+
+                badge.target = self
+                badge.action = #selector(signatureBadgeClicked(_:))
+                badge.tag = signature.id
+                overlay.addSubview(badge)
+            }
+            return overlay
+        }
+
+        @objc private func signatureBadgeClicked(_ sender: NSButton) {
+            model.selectedSignatureID = sender.tag
+            model.showInspector = true
+        }
+    }
+}
+
+/// Прозрачный оверлей страницы: клики мимо бейджа проходят к PDFView.
+final class SignatureOverlayView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        return hit === self ? nil : hit
     }
 }
